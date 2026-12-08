@@ -10,7 +10,8 @@
 //   4. loudness for the VU meters is the RMS level relative to its own slow
 //      running average;
 //   5. beats are detected from the rise of the bass energy above its recent
-//      level, compared with the typical size of such rises (a z-score).
+//      level; a rise counts when it is large in absolute terms and large
+//      compared with the typical rises of the last seconds.
 //
 // The class is plain C++ without platform dependencies; it runs on the ESP32
 // audio task and in the host unit tests. All buffers are members, so one
@@ -107,7 +108,8 @@ class AudioAnalyzer {
   float vuChannelAverage_;
 
   // Beat detection and spectral balance.
-  bool beatPrimed_;
+  uint32_t beatWarmup_;
+  float previousBeatPower_;
   float beatBaseline_;
   float fluxMean_;
   float fluxVariance_;

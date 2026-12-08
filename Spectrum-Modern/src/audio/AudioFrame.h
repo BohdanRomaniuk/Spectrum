@@ -40,7 +40,7 @@ struct AudioFrame {
   float bands5[kBands5];
   float spectrum[kSpectrumBands];
 
-  float onset;              // bass onset strength (z-score, 0 = nothing new)
+  float onset;              // rise of the bass level in dB (0 = nothing new)
   float centroid;           // spectral balance, 0 = all bass, 1 = all treble
   uint32_t beatCount;       // increments on every detected beat
   bool silent;              // input is below the calibrated noise floor

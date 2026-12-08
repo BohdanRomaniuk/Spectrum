@@ -334,9 +334,11 @@ void pollInputs(uint32_t nowMs) {
   KeyEvent event;
   while (gRemoteInput.takeEvent(event)) gEngine.handleKey(event, nowMs);
 
-  const bool level = digitalRead(BUTTON_PIN) == HIGH;
-  const bool pressed = BUTTON_ACTIVE_LOW ? !level : level;
-  gEngine.handleButton(gButton.update(pressed, nowMs), nowMs);
+  if (BUTTON_PIN >= 0) {
+    const bool level = digitalRead(BUTTON_PIN) == HIGH;
+    const bool pressed = BUTTON_ACTIVE_LOW ? !level : level;
+    gEngine.handleButton(gButton.update(pressed, nowMs), nowMs);
+  }
 
   while (Serial.available() > 0) gConsole.feed(static_cast<char>(Serial.read()), nowMs);
 }
@@ -415,7 +417,7 @@ void appSetup() {
   Serial.printf("Spectrum-Modern %s\r\n", SPECTRUM_FIRMWARE_VERSION);
 
   if (STATUS_LED_PIN >= 0) pinMode(STATUS_LED_PIN, OUTPUT);
-  pinMode(BUTTON_PIN, BUTTON_ACTIVE_LOW ? INPUT_PULLUP : INPUT_PULLDOWN);
+  if (BUTTON_PIN >= 0) pinMode(BUTTON_PIN, BUTTON_ACTIVE_LOW ? INPUT_PULLUP : INPUT_PULLDOWN);
 
   gLeds.begin();
   gEffects.begin(LED_COUNT);

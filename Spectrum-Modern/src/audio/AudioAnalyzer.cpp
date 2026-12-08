@@ -28,7 +28,7 @@ const float kSpectrumRangeDb = 36.0f;
 const float kSpectrumReleaseDbPerSec = 4.0f;
 // Three and five bands: one reference per band, so every colour channel
 // reacts to its own dynamics, as in a classic colour organ.
-const float kBandRangeDb = 30.0f;
+const float kBandRangeDb = 20.0f;
 const float kBandReleaseDbPerSec = 6.0f;
 const float kReferenceFloorDb = -120.0f;
 
@@ -43,15 +43,33 @@ const float kSpectrumHighHz = 10000.0f;
 const float kVuAverageTau = 2.0f;
 const float kVuMax = 8.0f;
 
-// Beat detection on the kick-drum region.
+// Beat detection on the kick-drum region. A beat is a rise of the bass
+// level above its level of the last ~80 ms that is both large in absolute
+// terms (kBeatMinRiseDb) and large compared with the rises of the last
+// seconds (kBeatZ standard deviations).
 const float kBeatLowHz = 40.0f;
 const float kBeatHighHz = 150.0f;
 const float kBeatBaselineTau = 0.08f;
 const float kBeatStatsTau = 1.5f;
 const float kBeatMinSd = 0.75f;
-const float kBeatZ = 1.8f;
-const float kBeatMinFluxDb = 3.0f;
+const float kBeatZ = 2.0f;
+// Rises larger than mean + 3 sd enter the statistics clipped, so a single
+// huge onset (music starting after silence) cannot blind the detector for
+// the following beats.
+const float kBeatClipSd = 3.0f;
+// Broadband noise makes the bass level of one hop fluctuate by a few dB;
+// 6 dB is exceeded by noise in fewer than 0.2 % of the hops.
+const float kBeatMinRiseDb = 6.0f;
+// The noise-floor power is added before taking the logarithm (twice the
+// floor), which flattens the random fluctuations of a band that carries
+// little more than noise without changing loud levels.
+const float kBeatFloorFold = 2.0f;
+// The bass must exceed its noise floor by this much to produce a beat.
+const float kBeatAudibleDb = 6.0f;
 const float kBeatRefractory = 0.18f;
+// Hops until the analysis window is filled after a reset; before that the
+// spectrum contains the edge of the empty window instead of sound.
+const uint32_t kWarmupHops = kFftSize / kHopSize;
 
 const float kCentroidTau = 0.15f;
 
@@ -102,7 +120,8 @@ AudioAnalyzer::AudioAnalyzer()
       vuPrimed_(false),
       vuAverage_(0.0f),
       vuChannelAverage_(0.0f),
-      beatPrimed_(false),
+      beatWarmup_(kWarmupHops),
+      previousBeatPower_(0.0f),
       beatBaseline_(0.0f),
       fluxMean_(0.0f),
       fluxVariance_(1.0f),
@@ -200,7 +219,8 @@ void AudioAnalyzer::reset() {
   vuPrimed_ = false;
   vuAverage_ = 0.0f;
   vuChannelAverage_ = 0.0f;
-  beatPrimed_ = false;
+  beatWarmup_ = kWarmupHops;
+  previousBeatPower_ = 0.0f;
   beatBaseline_ = 0.0f;
   fluxMean_ = 0.0f;
   fluxVariance_ = 1.0f;
@@ -357,27 +377,35 @@ void AudioAnalyzer::processHop(const float* samples, float rmsLeft, float rmsRig
     out.vuRight = minf(right / maxf(vuChannelAverage_, minimum), kVuMax);
   }
 
-  // 6. Beats: rise of the bass level above its recent (80 ms) level,
-  //    expressed in standard deviations of such rises over the last seconds.
-  const float bassDb = powerToDb(beatPower);
-  if (!beatPrimed_) {
-    beatBaseline_ = bassDb;
-    beatPrimed_ = true;
-  }
-  const float flux = maxf(bassDb - beatBaseline_, 0.0f);
-  beatBaseline_ += (bassDb - beatBaseline_) * smoothingFactor(dt, kBeatBaselineTau);
-  const float deviation = maxf(std::sqrt(fluxVariance_), kBeatMinSd);
-  const float z = (flux - fluxMean_) / deviation;
-  const bool bassAudible = bassDb >= noise_.beatDb + kGateDb;
+  // 6. Beats: rise of the bass level above its recent (80 ms) level. The
+  //    level is the power of two hops (less random fluctuation, the rise
+  //    of a kick spans several hops anyway) with the noise floor folded in.
+  const float bassPower = 0.5f * (beatPower + previousBeatPower_);
+  previousBeatPower_ = beatPower;
+  const float floorPower = dbToPower(noise_.beatDb);
+  const float bassDb = powerToDb(bassPower + kBeatFloorFold * floorPower);
+  const bool bassAudible = bassPower >= floorPower * dbToPower(kBeatAudibleDb);
+  float rise = 0.0f;
   sinceBeat_ += dt;
-  if (!silent && bassAudible && z > kBeatZ && flux > kBeatMinFluxDb && sinceBeat_ >= kBeatRefractory) {
-    ++beatCount_;
-    sinceBeat_ = 0.0f;
+  if (beatWarmup_ > 0) {
+    --beatWarmup_;
+    beatBaseline_ = bassDb;
+  } else {
+    rise = maxf(bassDb - beatBaseline_, 0.0f);
+    beatBaseline_ += (bassDb - beatBaseline_) * smoothingFactor(dt, kBeatBaselineTau);
+    const float deviation = maxf(std::sqrt(fluxVariance_), kBeatMinSd);
+    const float threshold = maxf(kBeatMinRiseDb, fluxMean_ + kBeatZ * deviation);
+    if (!silent && bassAudible && rise > threshold && sinceBeat_ >= kBeatRefractory) {
+      ++beatCount_;
+      sinceBeat_ = 0.0f;
+    }
+    // Robust running statistics of the rises (see kBeatClipSd).
+    const float clipped = minf(rise, fluxMean_ + kBeatClipSd * deviation);
+    const float a = smoothingFactor(dt, kBeatStatsTau);
+    const float diff = clipped - fluxMean_;
+    fluxMean_ += a * diff;
+    fluxVariance_ = (1.0f - a) * (fluxVariance_ + a * diff * diff);
   }
-  const float a = smoothingFactor(dt, kBeatStatsTau);
-  const float diff = flux - fluxMean_;
-  fluxMean_ += a * diff;
-  fluxVariance_ = (1.0f - a) * (fluxVariance_ + a * diff * diff);
 
   // 7. Spectral balance from the normalised analyser (0 = bass, 1 = treble).
   if (!silent && valueSum > 0.05f) {
@@ -387,7 +415,7 @@ void AudioAnalyzer::processHop(const float* samples, float rmsLeft, float rmsRig
 
   out.sequence = ++sequence_;
   out.levelDb = levelDb;
-  out.onset = (silent || !bassAudible) ? 0.0f : maxf(z, 0.0f);
+  out.onset = (silent || !bassAudible) ? 0.0f : rise;
   out.centroid = centroid_;
   out.beatCount = beatCount_;
   out.silent = silent;

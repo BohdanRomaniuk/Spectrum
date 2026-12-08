@@ -40,7 +40,7 @@
 #define IR_PIN 13  // IR receiver output (VS1838B / TSOP38238)
 #endif
 #ifndef BUTTON_PIN
-#define BUTTON_PIN 0  // BOOT button
+#define BUTTON_PIN 0  // BOOT button; -1 = no button
 #endif
 #ifndef STATUS_LED_PIN
 #define STATUS_LED_PIN -1  // the S3 DevKit has an RGB pixel instead of a plain LED
@@ -62,10 +62,10 @@
 #define IR_PIN 27
 #endif
 #ifndef BUTTON_PIN
-#define BUTTON_PIN 0  // BOOT button
+#define BUTTON_PIN 0  // BOOT button; -1 = no button
 #endif
 #ifndef STATUS_LED_PIN
-#define STATUS_LED_PIN 2  // on-board blue LED
+#define STATUS_LED_PIN 2  // on-board blue LED; -1 = none
 #endif
 #endif
 

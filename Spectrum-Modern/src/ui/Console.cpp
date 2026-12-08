@@ -165,7 +165,7 @@ void Console::execute(char* line, uint32_t nowMs) {
     commandKey(first, second, nowMs);
   } else if (equals(command, "calibrate")) {
     engine_.requestCalibration(nowMs);
-    reply("calibrating: keep the room quiet for 3 seconds");
+    reply("calibrating: keep the room quiet for a few seconds");
   } else if (equals(command, "mic")) {
     commandMic(first, nowMs);
   } else if (equals(command, "audio")) {
